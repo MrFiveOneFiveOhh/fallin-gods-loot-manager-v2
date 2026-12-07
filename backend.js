@@ -57,7 +57,7 @@ export async function scanPhoto(body,fetcher=fetch,pause=ms=>new Promise(resolve
 export function signRecord(record){
  const secret=process.env.DRAW_SIGNING_KEY||'';if(secret.length<32)return null;
  if(!record||!Array.isArray(record.participants)||!Array.isArray(record.order))return null;
- const fields=[record.id,record.event,record.officer,record.date,record.timestamp,record.participants,record.order];if(record.slot)fields.push(record.slot,record.round,record.officerId);
+ const fields=[record.id,record.event,record.officer,record.date,record.timestamp,record.participants,record.order];if(record.slot)fields.push(record.slot,record.round,record.officerId);if(Array.isArray(record.evidence))fields.push(record.evidence);
  return createHmac('sha256',secret).update(JSON.stringify(['fallingods-draw-v1',...fields])).digest('hex');
 }
 export function verifyRecord(record){

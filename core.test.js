@@ -9,3 +9,66 @@ test('compact splits keep numbering',()=>{const order=Array.from({length:40},(_,
 test('server access code and mocked Gemini vision contract',async()=>{process.env.OFFICER_CODE='test-only-secret-code';process.env.GEMINI_API_KEY='test-only';try{assert.equal(authorize({headers:{'x-officer-code':'test-only-secret-code'}}),true);assert.equal(authorize({headers:{'x-officer-code':'wrong'}}),false);const r=await scanPhoto({type:'Castle Siege',image:'data:image/jpeg;base64,AAAA'},async(url,opts)=>{const b=JSON.parse(opts.body);assert.match(url,/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.8-flash:generateContent$/);assert.equal(opts.headers['x-goog-api-key'],'test-only');assert.deepEqual(b.contents[0].parts[1].inlineData,{mimeType:'image/jpeg',data:'AAAA'});assert.equal(b.generationConfig.responseMimeType,'application/json');assert.equal(b.generationConfig.responseJsonSchema.type,'object');return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({rows:fixture,notes:[]})}]}}]})};});assert.equal(r.rows.length,fixture.length);}finally{delete process.env.GEMINI_API_KEY;delete process.env.OFFICER_CODE;}});
 test('Gemini quota failure makes one request, never falls back',async()=>{process.env.GEMINI_API_KEY='test-only';let calls=0;try{await assert.rejects(scanPhoto({type:'Castle Siege',image:'data:image/jpeg;base64,AAAA'},async()=>{calls++;return {ok:false,status:429};}),/usage limit reached/);assert.equal(calls,1);}finally{delete process.env.GEMINI_API_KEY;}});
 test('Gemini malformed response is rejected',async()=>{process.env.GEMINI_API_KEY='test-only';try{await assert.rejects(scanPhoto({type:'Castle Siege',image:'data:image/jpeg;base64,AAAA'},async()=>({ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({rows:[{name:'Blue',guild:'FallinGods'}],notes:[]})}]}}]})})),/Invalid AI response/);}finally{delete process.env.GEMINI_API_KEY;}});
+
+test('exact observed Lord readings automatically accepted without trusting arbitrary Lord names',()=>{
+ for(const name of ['Lord','LordBaalEverseek','LordBaalEversee','LordBaalEverseee','LordBaalEverse','LordRedDragon','LordPenDragon']){
+  const uncertain={name,guild:null,name_readable:false,guild_readable:false};
+  assert.equal(reconcile([uncertain],'Guild Boss')[0].status,'eligible');
+  assert.equal(reconcile([uncertain],'Castle Siege')[0].status,'review');
+  assert.equal(reconcile([{...uncertain,guild:'FallinGods',guild_readable:true}],'Castle Siege')[0].status,'eligible');
+  assert.equal(reconcile([{...uncertain,guild:'HarDPlay',guild_readable:true}],'Castle Siege')[0].status,'other-guild');
+ }
+ assert.equal(reconcile([{...row('LordOther',null),name_readable:false}],'Guild Boss')[0].status,'review');
+ assert.equal(reconcile([{...row('Kin',null),name_readable:false}],'Guild Boss')[0].status,'review');
+ assert.deepEqual(uniqueNames(['LordPenDragon','Lord','LordRedDragon']),['Lord']);
+ assert.deepEqual(reconcile([{...row('Lord',null),name_readable:false},row('LordPenDragon',null)],'Guild Boss'),[{name:'Lord',originals:['Lord','LordPenDragon'],status:'eligible'}]);
+});
+test('Lord conflicting guild evidence still requires review; unreadable guild never grants eligibility',()=>{
+ assert.equal(reconcile([{...row('LordPenDragon','FallinGods'),name_readable:false},row('Lord','HarDPlay')],'Castle Siege')[0].status,'review');
+ assert.equal(reconcile([{...row('Lord','FallinGods'),guild_readable:false}],'Castle Siege')[0].status,'review');
+ assert.deepEqual(reconcile([{...row('WhiteBear','FallinGods'),name_readable:false}],'Castle Siege'),[]);
+});
+test('confirmed exact corrections still deduplicate',()=>assert.deepEqual(uniqueNames(['LordRedDragon','LordBaalEverseek','VenzARK','FerrazDK']),['Lord','Ferraz']));
+test('observed Castle Siege duplicate LordBaalEverseer collapses into Lord in list and server draw',()=>{
+ const rows=['Cruel','TZAR','Igris','Lord','LordBaalEverseer','Blue','Kio','IMORTAL'].map(n=>row(n,'FallinGods'));
+ rows.push(...['Henry','Fchaen','ErikMorato','FerrazDK'].map(n=>row(n,'HarDPlay')));
+ const result=reconcile(rows,'Castle Siege');
+ assert.deepEqual(result.filter(x=>x.status==='eligible').map(x=>x.name),['Cruel','TZAR','Igris','Lord','Blue','Kio','IMORTAL']);
+ assert.deepEqual(result.filter(x=>x.status==='other-guild').map(x=>x.name),['Henry','Fchaen','Erik','Ferraz']);
+ const draw=drawRecord({event:'Castle Siege',officer:'Lord',names:rows.slice(0,8).map(r=>r.name)});
+ assert.equal(draw.order.length,7);assert.equal(draw.order.filter(n=>n==='Lord').length,1);
+});
+test('exact new Lord variant is trusted for name only; unknown close spelling held for review',()=>{
+ assert.equal(reconcile([{...row('LordBaalEverseer','FallinGods'),name_readable:false}],'Castle Siege')[0].status,'eligible');
+ assert.equal(reconcile([row('LordBaalEverseer',null)],'Castle Siege')[0].status,'review');
+ assert.equal(reconcile([row('LordBaalEverseer','HarDPlay')],'Castle Siege')[0].status,'other-guild');
+ assert.equal(reconcile([row('Lord','FallinGods'),row('LordBaalEverseer','HarDPlay')],'Castle Siege')[0].status,'review');
+ assert.equal(reconcile([row('LordBaalEverseekx','FallinGods')],'Castle Siege')[0].status,'review');
+ assert.equal(reconcile([row('LordOther','FallinGods')],'Castle Siege')[0].status,'eligible');
+});
+
+import { correctionPair,applyCorrections,nickname } from './rules.js';
+import { verifyRecord } from './backend.js';
+test('officer exact correction survives re-scan and merges duplicate without inventing a player',()=>{
+ const corrected=[correctionPair('LordBaalEverscek','Lord')];
+ const rows=applyCorrections([row('Lord','FallinGods'),{...row('LordBaalEverscek','FallinGods'),name_readable:false},row('LordOther','FallinGods')],corrected);
+ assert.deepEqual(reconcile(rows,'Castle Siege').map(x=>x.name),['Lord','LordOther']);
+ assert.equal(reconcile(rows,'Castle Siege')[0].status,'eligible');
+ assert.deepEqual(applyCorrections([row('NewGuy','FallinGods')],corrected),[row('NewGuy','FallinGods')]);
+});
+test('saved correction cannot override guild conflicts or unreadable guild',()=>{
+ const correction=[correctionPair('LordBaalEverscek','Lord')];
+ assert.equal(reconcile(applyCorrections([row('LordBaalEverscek','HarDPlay')],correction),'Castle Siege')[0].status,'other-guild');
+ assert.equal(reconcile(applyCorrections([row('LordBaalEverscek',null)],correction),'Castle Siege')[0].status,'review');
+ assert.equal(reconcile(applyCorrections([row('LordBaalEverscek','HarDPlay'),row('Lord','FallinGods')],correction),'Castle Siege')[0].status,'review');
+ assert.throws(()=>correctionPair('WhiteBear','Lord'),/alt/);assert.throws(()=>correctionPair('Kin','Dona'),/alt/);assert.throws(()=>correctionPair('Blue','Lord'),/built-in/);assert.equal(nickname('constructor'),'Constructor');
+});
+test('Gemini transient errors retry then recover with same model and payload',async()=>{
+ process.env.GEMINI_API_KEY='test-only';let calls=0,delays=[],urls=[],bodies=[];try{const result=await scanPhoto({type:'Guild Boss',image:'data:image/jpeg;base64,AAAA'},async(url,opts)=>{urls.push(url);bodies.push(opts.body);calls++;return calls<3?{ok:false,status:503}:{ok:true,status:200,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({rows:[row('Blue',null)],notes:[]})}]}}]})};},async ms=>delays.push(ms));assert.equal(result.attempts,3);assert.deepEqual(delays,[1500,3000]);assert.equal(new Set(urls).size,1);assert.equal(new Set(bodies).size,1);}finally{delete process.env.GEMINI_API_KEY;}
+});
+test('persistent Gemini overload stops after three attempts; auth errors never retry',async()=>{
+ process.env.GEMINI_API_KEY='test-only';try{for(const [status,n] of [[503,3],[403,1],[401,1],[429,1]]){let calls=0;await assert.rejects(scanPhoto({type:'Guild Boss',image:'data:image/jpeg;base64,AAAA'},async()=>{calls++;return{ok:false,status};},async()=>{}));assert.equal(calls,n);}}finally{delete process.env.GEMINI_API_KEY;}
+});
+test('signed record detects order and participant modification; old draws remain unsigned',()=>{
+ const old=process.env.DRAW_SIGNING_KEY;delete process.env.DRAW_SIGNING_KEY;try{const body={names:['Lord','Blue'],event:'Guild Boss',officer:'Lord'};const unsigned=drawRecord(body);assert.equal(unsigned.signature,undefined);assert.equal(verifyRecord(unsigned).verified,false);process.env.DRAW_SIGNING_KEY='only-a-test-secret-at-least-thirty-two-chars';const signed=drawRecord(body);assert.match(signed.signature,/^[a-f0-9]{64}$/);assert.equal(verifyRecord(signed).verified,true);assert.equal(verifyRecord({...signed,order:[...signed.order].reverse()}).verified,false);assert.equal(verifyRecord({...signed,participants:['Lord']}).verified,false);assert.equal(verifyRecord({...signed,officer:'Different'}).verified,false);assert.equal(verifyRecord(unsigned).verified,false);}finally{if(old===undefined)delete process.env.DRAW_SIGNING_KEY;else process.env.DRAW_SIGNING_KEY=old;}
+});

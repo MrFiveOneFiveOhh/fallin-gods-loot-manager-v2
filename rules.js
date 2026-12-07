@@ -14,7 +14,7 @@ const alts=new Set(['doommaidenan','doommaidenandariel','whitebear','dona2','don
 export const seed=['Lord','Blue','Cruel','Urla','Igris','Kio','IMORTAL','TZAR','Ferraz','Erik','Malaba'];
 export const key=s=>String(s??'').trim().normalize('NFC').toLowerCase();
 export const validName=s=>typeof s==='string'&&/^[\p{L}\p{N}_][\p{L}\p{N}_.’'\-]{0,47}$/u.test(s)&&/\p{L}/u.test(s);
-export function nickname(s){s=String(s).trim();return aliases[key(s)]||s.replace(/^\p{L}/u,c=>c.toUpperCase());}
+export function nickname(s){s=String(s).trim();return (Object.hasOwn(aliases,key(s))?aliases[key(s)]:null)||s.replace(/^\p{L}/u,c=>c.toUpperCase());}
 export function isAlt(s){return alts.has(key(s))||alts.has(key(nickname(s)));}
 export const guildKey=s=>key(s).replace(/[^a-z0-9]/g,'').replace(/1/g,'l').replace(/0/g,'o').replace(/^fa[il]{2}in/,'fallin');
 export function reconcile(rows,event){
@@ -36,3 +36,16 @@ export function reconcile(rows,event){
 export function uniqueNames(values){const out=new Map();for(const s of values){if(!validName(s)||isAlt(s))continue;const n=nickname(s);out.set(key(n),n);}return [...out.values()];}
 export function datePacific(d=new Date()){return new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',month:'numeric',day:'numeric',year:'2-digit'}).format(d);}
 export function formatParts(record,limit=200,mode='auto'){const header=`${record.event} | ${record.date}`,entries=record.order.map((n,i)=>`${i+1}. ${n}`),vertical=mode==='vertical'||(mode==='auto'&&entries.length<=8&&[header,...entries].join('\n').length<=limit),sep=vertical?'\n':' - ';let parts=[],current=header,has=false;for(const entry of entries){const next=current+(has?sep:'\n')+entry;if(next.length>limit&&current){parts.push(current);current=entry;}else current=next;has=true;}if(current)parts.push(current);return parts;}
+
+// Officer-approved exact corrections. They correct spelling, never guild evidence.
+export function correctionPair(raw,target){
+ if(!validName(raw)||!validName(target)||isAlt(raw)||isAlt(target))throw Error('Invalid name or known alt.');
+ const canonical=nickname(target), source=key(raw);
+ if(Object.hasOwn(aliases,source)&&key(nickname(raw))!==key(canonical))throw Error('A built-in character cannot be renamed to a different player.');
+ if(key(canonical)===source)throw Error('Choose a different spelling.');
+ return [source,canonical];
+}
+export function applyCorrections(rows,entries=[]){
+ const map=new Map();for(const entry of entries){try{if(Array.isArray(entry)&&entry.length===2){const [k,v]=correctionPair(entry[0],entry[1]);map.set(k,v);}}catch{}}
+ return rows.map(row=>{const corrected=map.get(key(row.name));return corrected&&!isAlt(row.name)?{...row,name:corrected,name_readable:true}:row;});
+}

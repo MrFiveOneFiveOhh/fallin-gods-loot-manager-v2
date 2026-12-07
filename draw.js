@@ -1,2 +1,2 @@
-import { authorize,drawRecord } from './backend.js';
-export default function handler(req,res){res.setHeader('Cache-Control','no-store');if(req.method!=='POST')return res.status(405).json({error:'POST required'});if(!authorize(req))return res.status(401).json({error:'Officer access code required'});try{return res.status(200).json(drawRecord(req.body));}catch(e){return res.status(400).json({error:e.message});}}
+import { authorize,drawRecord,verifyRecord } from './backend.js';
+export default function handler(req,res){res.setHeader('Cache-Control','no-store');if(req.method!=='POST')return res.status(405).json({error:'POST required'});if(!authorize(req))return res.status(401).json({error:'Officer access code required'});try{if(req.body?.action==='verify')return res.status(200).json(verifyRecord(req.body.record));return res.status(200).json(drawRecord(req.body));}catch(e){return res.status(400).json({error:e.message});}}

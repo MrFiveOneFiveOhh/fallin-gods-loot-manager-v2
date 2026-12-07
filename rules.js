@@ -1,5 +1,6 @@
 export const EVENTS=['Guild Boss','Revenge of Battle Gods','Union Event','Castle Siege','Custom'];
-const aliases={lordbaaleverseek:'Lord',lordbaaleversee:'Lord',lordbaaleverseee:'Lord',lordbaaleverse:'Lord',lord:'Lord',bluedwin:'Blue',blue:'Blue',cruelbear:'Cruel',cruel:'Cruel',urla:'Urla',igris:'Igris',kio:'Kio',imortal:'IMORTAL',immortal:'IMORTAL',tzar:'TZAR',ferrazdk:'Ferraz',ferraz:'Ferraz',erikmorato:'Erik',erik:'Erik'};
+// Exact recognition corrections confirmed by the guild officer.
+const aliases={lordreddragon:'Lord',venzark:'Ferraz',lordbaaleverseek:'Lord',lordbaaleversee:'Lord',lordbaaleverseee:'Lord',lordbaaleverse:'Lord',lord:'Lord',bluedwin:'Blue',blue:'Blue',cruelbear:'Cruel',cruel:'Cruel',urla:'Urla',igris:'Igris',kio:'Kio',imortal:'IMORTAL',immortal:'IMORTAL',tzar:'TZAR',ferrazdk:'Ferraz',ferraz:'Ferraz',erikmorato:'Erik',erik:'Erik'};
 const alts=new Set(['doommaidenan','doommaidenandariel','whitebear','dona2','dona']);
 export const seed=['Lord','Blue','Cruel','Urla','Igris','Kio','IMORTAL','TZAR','Ferraz','Erik','Malaba'];
 export const key=s=>String(s??'').trim().normalize('NFC').toLowerCase();

@@ -1,0 +1,2 @@
+import {redisConnection,login,identity,dispatch} from './storage.js';
+export default async function handler(req,res){res.setHeader('Cache-Control','no-store');if(req.method!=='POST')return res.status(405).json({error:'POST required'});try{const db=redisConnection();const body=req.body||{};if(body.action==='login')return res.status(200).json(await login(db,body));const user=await identity(db,req);return res.status(200).json(await dispatch(db,user,body));}catch(e){return res.status(e.status||400).json({error:e.message||'Request failed'});}}

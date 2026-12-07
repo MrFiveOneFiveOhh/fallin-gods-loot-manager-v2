@@ -38,6 +38,13 @@
       "config": {
         "maxDuration": 120
       }
+    },
+    {
+      "src": "shared.js",
+      "use": "@vercel/node",
+      "config": {
+        "maxDuration": 180
+      }
     }
   ],
   "routes": [
@@ -61,6 +68,10 @@
     {
       "src": "/api/draw",
       "dest": "/draw.js"
+    },
+    {
+      "src": "/api/shared",
+      "dest": "/shared.js"
     },
     {
       "handle": "filesystem"

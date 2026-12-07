@@ -1,2 +1,1 @@
-import { authorize,scanPhoto } from './backend.js';
-export default async function handler(req,res){res.setHeader('Cache-Control','no-store');if(req.method!=='POST')return res.status(405).json({error:'POST required'});if(!authorize(req))return res.status(401).json({error:'Officer access code required'});try{return res.status(200).json(await scanPhoto(req.body));}catch(e){return res.status(400).json({error:e.message});}}
+export default function handler(req,res){return res.status(410).json({error:'Old scanner endpoint retired. Refresh the website and sign in.'});}

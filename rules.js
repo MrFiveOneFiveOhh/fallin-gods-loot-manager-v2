@@ -1,6 +1,9 @@
 export const EVENTS=['Guild Boss','Revenge of Battle Gods','Union Event','Castle Siege','Custom'];
 // Exact recognition corrections confirmed by the guild officer.
-const aliases={lordreddragon:'Lord',venzark:'Ferraz',lordbaaleverseek:'Lord',lordbaaleversee:'Lord',lordbaaleverseee:'Lord',lordbaaleverse:'Lord',lord:'Lord',bluedwin:'Blue',blue:'Blue',cruelbear:'Cruel',cruel:'Cruel',urla:'Urla',igris:'Igris',kio:'Kio',imortal:'IMORTAL',immortal:'IMORTAL',tzar:'TZAR',ferrazdk:'Ferraz',ferraz:'Ferraz',erikmorato:'Erik',erik:'Erik'};
+const aliases={lordpendragon:'Lord',lordreddragon:'Lord',venzark:'Ferraz',lordbaaleverseek:'Lord',lordbaaleversee:'Lord',lordbaaleverseee:'Lord',lordbaaleverse:'Lord',lord:'Lord',bluedwin:'Blue',blue:'Blue',cruelbear:'Cruel',cruel:'Cruel',urla:'Urla',igris:'Igris',kio:'Kio',imortal:'IMORTAL',immortal:'IMORTAL',tzar:'TZAR',ferrazdk:'Ferraz',ferraz:'Ferraz',erikmorato:'Erik',erik:'Erik'};
+// Only exact, previously observed Lord readings may override name uncertainty.
+// Guild evidence is evaluated independently; no prefix/fuzzy auto-inclusion.
+const trustedLord=new Set(['lord','lordbaaleverseek','lordbaaleversee','lordbaaleverseee','lordbaaleverse','lordreddragon','lordpendragon']);
 const alts=new Set(['doommaidenan','doommaidenandariel','whitebear','dona2','dona']);
 export const seed=['Lord','Blue','Cruel','Urla','Igris','Kio','IMORTAL','TZAR','Ferraz','Erik','Malaba'];
 export const key=s=>String(s??'').trim().normalize('NFC').toLowerCase();
@@ -10,7 +13,18 @@ export function isAlt(s){return alts.has(key(s))||alts.has(key(nickname(s)));}
 export const guildKey=s=>key(s).replace(/[^a-z0-9]/g,'').replace(/1/g,'l').replace(/0/g,'o').replace(/^fa[il]{2}in/,'fallin');
 export function reconcile(rows,event){
  const map=new Map();
- for(const row of rows){if(!validName(row.name)||isAlt(row.name))continue;const suspect=key(row.name)==='lordpendragon';const name=suspect?'Lord':nickname(row.name),k=key(name),v=map.get(k)||{name,own:false,other:false,uncertain:false,originals:new Set()};v.originals.add(row.name);const g=String(row.guild??'').trim();if(suspect||row.name_readable!==true||row.guild_readable!==true||!g)v.uncertain=true;else if(guildKey(g)==='fallingods')v.own=true;else v.other=true; if(row.name_readable===true&&!suspect)v.readable=true;map.set(k,v);}
+ for(const row of rows){
+  if(!validName(row.name)||isAlt(row.name))continue;
+  const name=nickname(row.name),k=key(name),v=map.get(k)||{name,own:false,other:false,readable:false,originals:new Set()};
+  v.originals.add(row.name);
+  const readable=row.name_readable===true||trustedLord.has(key(row.name));
+  if(readable){
+   v.readable=true;
+   const g=String(row.guild??'').trim();
+   if(row.guild_readable===true&&g){if(guildKey(g)==='fallingods')v.own=true;else v.other=true;}
+  }
+  map.set(k,v);
+ }
  return [...map.values()].map(v=>({name:v.name,originals:[...v.originals],status:!v.readable?'review':event==='Castle Siege'?(v.own&&!v.other?'eligible':v.other&&!v.own?'other-guild':'review'):'eligible'}));
 }
 export function uniqueNames(values){const out=new Map();for(const s of values){if(!validName(s)||isAlt(s))continue;const n=nickname(s);out.set(key(n),n);}return [...out.values()];}

@@ -11,42 +11,46 @@ export async function scanPhoto(body,fetcher=fetch,pause=ms=>new Promise(resolve
  if(!EVENTS.includes(body?.type))throw Error('Invalid event type');
  const image=typeof body.image==='string'&&body.image.length<=3_600_000?body.image.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/):null;
  if(!image)throw Error('Invalid or oversized image');
- const model=process.env.GEMINI_MODEL||'gemini-3.8-flash';
- if(!['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite'].includes(model))throw Error('Model not enabled in this free-tier build.');
- const url=`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+ const primary=process.env.GEMINI_MODEL||'gemini-3.8-flash';
+ const allowed=['gemini-3.8-flash','gemini-3.5-flash-lite','gemini-3.6-flash'];
+ if(!allowed.includes(primary))throw Error('Model not enabled in this free-tier build.');
+ const models=[primary,...allowed.filter(m=>m!==primary)];
+ let model=primary;
  const request={
   method:'POST',headers:{'x-goog-api-key':key,'Content-Type':'application/json'},
   body:JSON.stringify({systemInstruction:{parts:[{text:instructions}]},contents:[{role:'user',parts:[{text:`Event type: ${body.type}. Read the original image closely. First locate the participation table, then inspect each individual name cell at its actual row position. Transcribe all visible rows, pairing names and guilds only when they are on the same row. Recheck tiny or green name text before responding. Do not guess missing letters or skip low-ranked rows.`},{inlineData:{mimeType:`image/${image[1]}`,data:image[2]}}]}],generationConfig:{responseMimeType:'application/json',responseJsonSchema:schema,maxOutputTokens:8192}}),};
- const started=Date.now();let response,attempts=0,j,timeoutRetries=0;
- // Leave a safety margin below the configured 120-second function limit.
- // Retry transient HTTP failures and at most one timeout; never retry quota/auth failures.
- for(let i=0;i<3;i++){
-  const remaining=105000-(Date.now()-started);if(remaining<1000)break;attempts++;
-  const signal=AbortSignal.timeout(Math.min(remaining,65000));
+ const started=Date.now();let response,attempts=0,j,lastTimeout=false;const attemptedModels=[];
+ // One attempt per free-capable model, bounded by a shared time budget.
+ // Never enable billing or retry quota/auth errors. A free-tier project is required.
+ for(let i=0;i<models.length;i++){
+  const remaining=105000-(Date.now()-started);if(remaining<3000)break;
+  model=models[i];attemptedModels.push(model);attempts++;response=undefined;lastTimeout=false;
+  const url=`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const signal=AbortSignal.timeout(Math.min(remaining,40000));
   try{
    response=await fetcher(url,{...request,signal});
    if(response.ok){j=await response.json();break;}
   }catch(e){
    if(e?.name!=='TimeoutError'&&e?.name!=='AbortError')throw e;
-   response=undefined;
-   if(timeoutRetries++>=1||i===2||105000-(Date.now()-started)<2500)throw Error('Gemini timed out. Completed photos are saved for this draw; resume the unfinished photos.');
-   await pause(1500);continue;
+   response=undefined;lastTimeout=true;
   }
-  if(![502,503,504].includes(response.status)||i===2)break;
-  const delay=1500*(2**i);if(105000-(Date.now()-started)<delay+1000)break;
-  try{await response.body?.cancel()}catch{}
+  if(response&&![502,503,504].includes(response.status))break;
+  if(i===models.length-1)break;
+  const delay=1500*(2**i);if(105000-(Date.now()-started)<delay+3000)break;
+  try{await response?.body?.cancel()}catch{}
   await pause(delay);
  }
- if(!response)throw Error('Gemini temporarily unavailable. Resume the unfinished photos or use manual selection.');
- if(response.status===429)throw Error('Gemini usage limit reached. Resume when your free quota is available or use manual selection. No paid fallback is used.');
+ const tried=attemptedModels.join(', ');
+ if(!response)throw Error(`Gemini ${lastTimeout?'timed out':'temporarily unavailable'} (${tried}). Resume the unfinished photos or use manual selection.`);
+ if(response.status===429)throw Error(`Gemini usage limit reached (${model}). Resume when your free quota is available or use manual selection. No paid fallback is used.`);
  if(response.status===403||response.status===401)throw Error('Gemini access denied. Check that the API key and free-tier project are active.');
- if(!response.ok)throw Error(`Gemini returned HTTP ${response.status}. Resume the unfinished photos or use manual selection.`);
+ if(!response.ok)throw Error(`Gemini returned HTTP ${response.status} (${tried}). Resume the unfinished photos or use manual selection.`);
  const candidate=j?.candidates?.[0];
  if(!candidate||candidate.finishReason!=='STOP')throw Error('Gemini response incomplete or blocked. Please review the photo or use manual selection.');
  const text=(candidate.content?.parts||[]).filter(x=>!x.thought&&typeof x.text==='string').map(x=>x.text).join('');
  let parsed;try{parsed=JSON.parse(text)}catch{throw Error('Gemini did not return a readable result.');}
  if(!Array.isArray(parsed?.rows)||parsed.rows.length>150||!Array.isArray(parsed.notes)||parsed.notes.some(n=>typeof n!=='string')||parsed.rows.some(r=>!r||typeof r.name!=='string'||!(r.guild===null||typeof r.guild==='string')||typeof r.name_readable!=='boolean'||typeof r.guild_readable!=='boolean'))throw Error('Invalid AI response; review manually.');
- return {rows:parsed.rows,notes:parsed.notes.slice(0,10),model,attempts};
+ return {rows:parsed.rows,notes:parsed.notes.slice(0,10),model,attempts,attemptedModels};
 }
 
 // Optional independent server secret. Never use the shared officer code as a signing key.

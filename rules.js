@@ -17,6 +17,21 @@ export const validName=s=>typeof s==='string'&&/^[\p{L}\p{N}_][\p{L}\p{N}_.’'\
 export function nickname(s){s=String(s).trim();return (Object.hasOwn(aliases,key(s))?aliases[key(s)]:null)||s.replace(/^\p{L}/u,c=>c.toUpperCase());}
 export function isAlt(s){return alts.has(key(s))||alts.has(key(nickname(s)));}
 export const guildKey=s=>key(s).replace(/[^a-z0-9]/g,'').replace(/1/g,'l').replace(/0/g,'o').replace(/^fa[il]{2}in/,'fallin');
+// Keep guild membership independent of character identity. A near spelling is
+// uncertain evidence, not proof of either membership or a different guild.
+export function guildStatus(value,readable){
+ if(readable!==true||typeof value!=='string'||!value.trim())return 'unknown';
+ const g=guildKey(value),target='fallingods';
+ if(g===target)return 'own';
+ if(!g||/^(unknown|unreadable|unclear|none|na|null|order|chaos|currentguild|guild|siren\d*|server\d*)$/.test(g))return 'unknown';
+ let i=0,j=0,edits=0;
+ if(Math.abs(g.length-target.length)<=1){while(i<g.length&&j<target.length){if(g[i]===target[j]){i++;j++;continue;}if(++edits>1)break;if(g.length>=target.length)i++;if(target.length>=g.length)j++;}if(edits+(g.length-i)+(target.length-j)<=1)return 'unknown';}
+ return 'other';
+}
+export function guildDetails(rows,name){
+ const seen=new Map();for(const r of rows){if(!validName(r.name)||key(nickname(r.name))!==key(name))continue;const raw=String(r.guild??'').trim().slice(0,80)||'not read';const label=raw+(r.guild_readable===true?'':' (uncertain)');seen.set(label,label);}
+ return [...seen.values()].join(' / ');
+}
 export function reconcile(rows,event){
  const map=new Map();
  for(const row of rows){
@@ -27,7 +42,7 @@ export function reconcile(rows,event){
   if(readable){
    v.readable=true;
    const g=String(row.guild??'').trim();
-   if(row.guild_readable===true&&g){if(guildKey(g)==='fallingods')v.own=true;else v.other=true;}
+   const membership=guildStatus(g,row.guild_readable);if(membership==='own')v.own=true;else if(membership==='other')v.other=true;
   }
   map.set(k,v);
  }

@@ -1,0 +1,22 @@
+# FallinGods Loot Manager — phone upload edition 2.1.1
+All files go directly in the GitHub repository root. No folders required. This uses explicit Vercel builders to preserve the API routes and only expose the allowlisted static assets. Import as Other on Vercel; leave root directory at default and configure GEMINI_API_KEY and OFFICER_CODE (at least 16 characters) in environment variables, not GitHub. Keep Gemini billing disabled. Optional GEMINI_MODEL overrides the default. Run npm test locally. Local server uses port 3000.
+
+# FallinGods Loot Manager 2.1 — Gemini free-tier deployment candidate
+
+New standalone source package, not yet merged into the existing private repository. Original guild graphics included. AI vision uses Google Gemini generateContent with full image input and structured JSON. One request per photo; no manual cropping required. Defaults to `gemini-3.8-flash`. Use a dedicated free-tier project with billing disabled; availability and quotas depend on your Google account. The app stops on quota errors and has no paid fallback. This does not prevent charges if you enable billing on the project. Never expose or commit the API key.
+
+## Run locally
+1. Node 22 or later. Create a local `.env` (do not upload it) and set `GEMINI_API_KEY` (from https://aistudio.google.com/app/apikey), `OFFICER_CODE` (a long random passphrase, at least 16 characters), and optionally `GEMINI_MODEL`. Never paste the key into chat.
+2. `npm test` and `npm start`, open http://127.0.0.1:3000. Manual draws work without AI credentials if the officer code is configured.
+
+## Deploy to Vercel
+Create a new branch or repository for this version (do not overwrite the old prototype until tested). Upload the package contents, not the zip itself. Import the GitHub repository into Vercel as an Other framework project. Set production environment variables `GEMINI_API_KEY`, `OFFICER_CODE` and optionally `GEMINI_MODEL` in Vercel. Deploy and use the generated HTTPS URL. Share the URL and officer code privately with authorized officers. Enable deployment-level firewall/rate limiting before broad access; this candidate has a shared passcode, not individual officer accounts or a persistent rate limiter. Keep the Gemini project on the free tier without Cloud Billing enabled. Verify free quota in AI Studio and monitor use. The code does not provision hosting or accounts.
+
+## Workflow
+Choose event, enter officer and code. Upload photos, click Analyze with AI vision. Review detected names, use previous-player picker or manual add/remove if necessary. Castle Siege automatic inclusion requires current FallinGods guild evidence from the same row; conflicting/unclear rows are not automatically included. Manual selection trusts the officer. Alt registry and nicknames are in rules.js. Click confirm for a server-generated cryptographic shuffle with server timestamp in Pacific time. Copy the event/date and numbered chat list; use the layout and limit controls. Create draw video from the saved order; it renders the original guild banner, draw ID, officer, event/date and reveals numbered names. Download MP4 if the browser can encode it, otherwise WebM; use native share if supported. No AI video generation needed. Video is a presentation of the final draw, not a tamper-proof proof of randomness.
+
+## Verification and limitations
+- Core tests use a manually transcribed fixture of the two supplied photographs: six expected eligible players. The live API test is mocked and verifies the request/response structure, not image recognition accuracy. No API key or live deployment was provided. Phone/browser video recording and real API accuracy still need end-to-end tests; model output is not guaranteed perfect.
+- Draw history and previous players are local to each browser. Prior prototype history isn't imported automatically. Shared history, authenticated individual officers, immutable storage and server-enforced one-draw-per-event require a database and additional authentication. Officers are trusted to verify the participant list and not reroll. No shared screenshot storage. Photos are sent to Google Gemini for recognition. Google may use free-tier submissions to improve its products; avoid sensitive photos.
+- Photos are resized only if necessary to fit the request limit, uploaded separately, and limited to ten per draw. If an image is too blurry or incomplete, manually review rather than invent missing information.
+- Existing private repository was not modified by this package. Test separately before migration.

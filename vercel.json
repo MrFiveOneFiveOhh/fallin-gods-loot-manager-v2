@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "builds": [
+    {
+      "src": "index.html",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "app.js",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "style.css",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "rules.js",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "banner.png",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "crest.png",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "scan.js",
+      "use": "@vercel/node",
+      "config": {
+        "maxDuration": 120
+      }
+    },
+    {
+      "src": "draw.js",
+      "use": "@vercel/node",
+      "config": {
+        "maxDuration": 120
+      }
+    }
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "headers": {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY"
+      },
+      "continue": true
+    },
+    {
+      "src": "/",
+      "dest": "/index.html"
+    },
+    {
+      "src": "/api/scan",
+      "dest": "/scan.js"
+    },
+    {
+      "src": "/api/draw",
+      "dest": "/draw.js"
+    },
+    {
+      "handle": "filesystem"
+    }
+  ]
+}

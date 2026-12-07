@@ -64,3 +64,17 @@ export function applyCorrections(rows,entries=[]){
  const map=new Map();for(const entry of entries){try{if(Array.isArray(entry)&&entry.length===2){const [k,v]=correctionPair(entry[0],entry[1]);map.set(k,v);}}catch{}}
  return rows.map(row=>{const corrected=map.get(key(row.name));return corrected&&!isAlt(row.name)?{...row,name:corrected,name_readable:true}:row;});
 }
+
+// One scan session per selected file set and event. Only successful responses are cached.
+export function createScanSession(){
+ const completed=new Map();let eventType=null,total=0;
+ return {
+  reset(type,count){completed.clear();eventType=type;total=count;},
+  matches(type,count){return eventType===type&&total===count;},
+  save(index,result){if(!Number.isInteger(index)||index<0||index>=total||!Array.isArray(result?.rows)||!Array.isArray(result.notes))throw Error('Invalid scan result');completed.set(index,{rows:result.rows,notes:result.notes});},
+  pending(){return Array.from({length:total},(_,i)=>i).filter(i=>!completed.has(i));},
+  count(){return completed.size;},
+  rows(){return [...completed.entries()].sort((a,b)=>a[0]-b[0]).flatMap(([,r])=>r.rows);},
+  notes(){return [...completed.values()].flatMap(r=>r.notes);}
+ };
+}

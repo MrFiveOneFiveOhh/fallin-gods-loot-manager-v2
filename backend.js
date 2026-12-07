@@ -17,21 +17,31 @@ export async function scanPhoto(body,fetcher=fetch,pause=ms=>new Promise(resolve
  const request={
   method:'POST',headers:{'x-goog-api-key':key,'Content-Type':'application/json'},
   body:JSON.stringify({systemInstruction:{parts:[{text:instructions}]},contents:[{role:'user',parts:[{text:`Event type: ${body.type}. Read the original image closely. First locate the participation table, then inspect each individual name cell at its actual row position. Transcribe all visible rows, pairing names and guilds only when they are on the same row. Recheck tiny or green name text before responding. Do not guess missing letters or skip low-ranked rows.`},{inlineData:{mimeType:`image/${image[1]}`,data:image[2]}}]}],generationConfig:{responseMimeType:'application/json',responseJsonSchema:schema,maxOutputTokens:8192}}),};
- const started=Date.now();let response,attempts=0;
- // Retry only transient upstream 502/503/504; never quota or authentication errors.
+ const started=Date.now();let response,attempts=0,j,timeoutRetries=0;
+ // Leave a safety margin below the configured 120-second function limit.
+ // Retry transient HTTP failures and at most one timeout; never retry quota/auth failures.
  for(let i=0;i<3;i++){
   const remaining=105000-(Date.now()-started);if(remaining<1000)break;attempts++;
-  response=await fetcher(url,{...request,signal:AbortSignal.timeout(remaining)});
+  const signal=AbortSignal.timeout(Math.min(remaining,65000));
+  try{
+   response=await fetcher(url,{...request,signal});
+   if(response.ok){j=await response.json();break;}
+  }catch(e){
+   if(e?.name!=='TimeoutError'&&e?.name!=='AbortError')throw e;
+   response=undefined;
+   if(timeoutRetries++>=1||i===2||105000-(Date.now()-started)<2500)throw Error('Gemini timed out. Completed photos are saved for this draw; resume the unfinished photos.');
+   await pause(1500);continue;
+  }
   if(![502,503,504].includes(response.status)||i===2)break;
-  const delay=1500*(2**i);if(remaining<delay+1000)break;
+  const delay=1500*(2**i);if(105000-(Date.now()-started)<delay+1000)break;
   try{await response.body?.cancel()}catch{}
   await pause(delay);
  }
- if(!response)throw Error('Gemini temporarily unavailable. Try again or use manual selection.');
- if(response.status===429)throw Error('Gemini usage limit reached. Wait for your free quota to reset or use manual selection. No paid fallback is used.');
+ if(!response)throw Error('Gemini temporarily unavailable. Resume the unfinished photos or use manual selection.');
+ if(response.status===429)throw Error('Gemini usage limit reached. Resume when your free quota is available or use manual selection. No paid fallback is used.');
  if(response.status===403||response.status===401)throw Error('Gemini access denied. Check that the API key and free-tier project are active.');
- if(!response.ok)throw Error(`Gemini returned HTTP ${response.status}. Use manual selection if needed.`);
- const j=await response.json(),candidate=j.candidates?.[0];
+ if(!response.ok)throw Error(`Gemini returned HTTP ${response.status}. Resume the unfinished photos or use manual selection.`);
+ const candidate=j?.candidates?.[0];
  if(!candidate||candidate.finishReason!=='STOP')throw Error('Gemini response incomplete or blocked. Please review the photo or use manual selection.');
  const text=(candidate.content?.parts||[]).filter(x=>!x.thought&&typeof x.text==='string').map(x=>x.text).join('');
  let parsed;try{parsed=JSON.parse(text)}catch{throw Error('Gemini did not return a readable result.');}

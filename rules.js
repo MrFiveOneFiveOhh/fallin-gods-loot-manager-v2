@@ -10,7 +10,7 @@ export function isAlt(s){return alts.has(key(s))||alts.has(key(nickname(s)));}
 export const guildKey=s=>key(s).replace(/[^a-z0-9]/g,'').replace(/1/g,'l').replace(/0/g,'o').replace(/^fa[il]{2}in/,'fallin');
 export function reconcile(rows,event){
  const map=new Map();
- for(const row of rows){if(!validName(row.name)||isAlt(row.name))continue;const name=nickname(row.name),k=key(name),v=map.get(k)||{name,own:false,other:false,uncertain:false,originals:new Set()};v.originals.add(row.name);const g=String(row.guild??'').trim();if(row.name_readable!==true||row.guild_readable!==true||!g)v.uncertain=true;else if(guildKey(g)==='fallingods')v.own=true;else v.other=true; if(row.name_readable===true)v.readable=true;map.set(k,v);}
+ for(const row of rows){if(!validName(row.name)||isAlt(row.name))continue;const suspect=key(row.name)==='lordpendragon';const name=suspect?'Lord':nickname(row.name),k=key(name),v=map.get(k)||{name,own:false,other:false,uncertain:false,originals:new Set()};v.originals.add(row.name);const g=String(row.guild??'').trim();if(suspect||row.name_readable!==true||row.guild_readable!==true||!g)v.uncertain=true;else if(guildKey(g)==='fallingods')v.own=true;else v.other=true; if(row.name_readable===true&&!suspect)v.readable=true;map.set(k,v);}
  return [...map.values()].map(v=>({name:v.name,originals:[...v.originals],status:!v.readable?'review':event==='Castle Siege'?(v.own&&!v.other?'eligible':v.other&&!v.own?'other-guild':'review'):'eligible'}));
 }
 export function uniqueNames(values){const out=new Map();for(const s of values){if(!validName(s)||isAlt(s))continue;const n=nickname(s);out.set(key(n),n);}return [...out.values()];}

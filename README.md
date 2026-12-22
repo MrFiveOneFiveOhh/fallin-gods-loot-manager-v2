@@ -1,17 +1,22 @@
-# FallinGods Loot Manager 2.3.1 — officer self-service
+# FallinGods Loot Manager 2.3.2
 
-Upgrade from 2.3.0. Upload the seven files in this update ZIP to the root of the existing v2 GitHub repository together, commit, and check Vercel Ready. Do not change any environment variables or create a new database. Existing officer accounts, sessions, corrections, alts, history and Redis keys are preserved. The original video generator, AI fallback, caching, rules and artwork remain in place. Keep 2.3.0 as a rollback option.
+The app draws the order in which eligible players pick loot. It reads screenshots with Gemini and stores official results in Redis.
 
-## Officer workflow
-1. Sign in as an officer. Leave Event round set to **New event — no authorization needed**.
-2. Pick the event type (or enter a custom title), upload photos or add participants manually, review the list, and confirm the draw. No administrator-created slot is needed. A server-issued slot and draw ID, timestamp, authenticated officer and original random order are saved in one atomic Redis operation. New draw starts a fresh request; retrying the same browser draft returns its original committed result. Old slots remain available to continue or recover their results. Admin can still optionally pre-create named rounds.
-3. Copy the results and create the video as before. See shared history for saved draws. A duplicate screenshot blocks a new result and identifies the prior draw ID; open it from shared history. No raw image is stored by the new draw guard.
-4. For separate events, click New draw and use fresh evidence. Identical participant lists on the same event type/title and Pacific date are allowed but recorded in the admin audit log and flagged on the immediate draw result. Manual draws are allowed. The event slot and screenshot duplicate checks are atomic.
+## Official draws
 
-## Limits and security
-- Duplicate detection uses SHA-256 of exact image bytes (original file from the browser and server-computed submitted image bytes when scanned). The server claims these supplied hashes on commit, across officers and event types. Only draws made with this version and supplied evidence can be checked. Older draws have no evidence hashes. Cropped, re-encoded, retaken or otherwise altered images may evade detection. A modified client can omit or fabricate evidence hashes; this is not proof of attendance and not a comprehensive anti-cheating system. A shared image that legitimately belongs to more than one event is also blocked; use distinct evidence. No admin cancellation/override UI added. Older deployment URLs may run older code. Distribute only the current production URL.
-- No database migration. Existing signatures remain verifiable; new signed records include evidence fingerprints if signing is configured. Audit warnings are advisory and stored in the admin audit log. History UI shows the most recent 100 records. Redis free limits still apply; there are no new paid services. Database failures still fail closed; no untracked random order is returned.
-- Existing manual participant review and Castle Siege guild rules remain unchanged; officer manual selections are trusted. No change to Gemini model configuration or video rendering.
+1. An administrator registers each occurrence under **Register official event**. Use a consistent label for the occurrence. The same event type, title, and label cannot be registered twice on the same Pacific date.
+2. An officer selects the registered occurrence, reviews the screenshot entries or adds players manually, and confirms the draw. The first committed result is returned to all officers, including on simultaneous requests or retries.
+3. The saved result and administrator audit log include the eligible players added manually. Older records may have no manual-selection data.
+4. Set **Game chat limit per message** to the game's limit. Copy each numbered part in order. The list uses as many messages as needed and keeps each numbered name intact. Saved results use the same copy controls.
 
-## Test status
-`npm test`: 38 tests, including automatic slots, stable request retries, simultaneous overlapping evidence submissions, legitimate repeated rosters, invalid fingerprints, cached evidence hashes, legacy signatures and signed evidence. Redis tests use a contract double, not live Redis or execution of real Lua. Browser navigation was blocked by the local test environment; live phone workflow and production database tests remain required.
+Administrators can register and remove secondary characters under **Excluded secondary characters**. All officers can see the list. The server excludes built-in and registered alts from new results. Saved results preserve the original order for audit.
+
+Exact screenshot reuse across draws is blocked when matching evidence fingerprints are provided. The same roster can participate in separate registered occurrences. The app flags a repeated roster for review.
+
+Players can open **View official loot results** at /results without signing in. It shows the latest 100 committed draws, with the event date, round, and pick order. Each draw has a direct link while it remains in this list.
+
+## Local use
+
+Use Node.js 22. Run `npm start` and open http://127.0.0.1:3000. The server uses `ADMIN_CODE` and `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` (or the corresponding `KV_REST_API_*` settings). Screenshot scanning uses `GEMINI_API_KEY` and optionally `GEMINI_MODEL`. Set `DRAW_SIGNING_KEY` to sign new draws. Existing Redis data remains readable without a migration.
+
+Run `npm test` to check draw rules, concurrent submissions, numbered copying, and record compatibility. The suite uses substitutes for Redis and Gemini.

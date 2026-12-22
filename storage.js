@@ -17,18 +17,18 @@ function safeEqual(a,b){const x=Buffer.from(a),y=Buffer.from(b);return x.length=
 function hashPassword(p,salt=randomBytes(16).toString('hex')){return salt+':'+scryptSync(p,salt,32).toString('hex');}
 function checkPassword(p,hash){if(typeof hash!=='string'||!hash.includes(':'))return false;return safeEqual(hashPassword(p,hash.split(':')[0]),hash);}
 const RATE=`local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],600) end; return n`;
-// Atomically commit the result, optional new slot, and all evidence claims.
-// Existing slots retain their original behavior; no new storage prefix is used.
+// Commit at most one result per registered event, including its evidence claims.
 const DRAW=`local old=redis.call('GET',KEYS[1]); if old then return {0,old,''} end;
-local slot=redis.call('GET',KEYS[2]); if not slot and ARGV[3]=='' then return {-1,'',''} end;
+if redis.call('EXISTS',KEYS[2])==0 then return {-1,'',''} end;
+for _,name in ipairs(cjson.decode(ARGV[6])) do
+ if redis.call('HEXISTS',KEYS[6],name)==1 then return {-3,'',''} end end;
 for i=7,#KEYS do local claim=redis.call('GET',KEYS[i]); if claim then
- redis.call('LPUSH',KEYS[4],cjson.encode({actor=ARGV[4],action='duplicate evidence blocked',at=ARGV[5],detail={priorDraw=claim}})); return {-2,claim,''} end end;
-local prior=redis.call('GET',KEYS[6]);
-if not slot then redis.call('SET',KEYS[2],ARGV[3]); redis.call('LPUSH',KEYS[5],ARGV[3]); end;
+ redis.call('LPUSH',KEYS[4],cjson.encode({actor=ARGV[3],action='duplicate evidence blocked',at=ARGV[4],detail={priorDraw=claim}})); return {-2,claim,''} end end;
+local prior=redis.call('GET',KEYS[5]);
 redis.call('SET',KEYS[1],ARGV[1]); redis.call('LPUSH',KEYS[3],ARGV[1]); redis.call('LPUSH',KEYS[4],ARGV[2]);
-redis.call('SET',KEYS[6],ARGV[6]);
-for i=7,#KEYS do redis.call('SET',KEYS[i],ARGV[6]); end;
-if prior then redis.call('LPUSH',KEYS[4],cjson.encode({actor=ARGV[4],action='repeat participant list (review)',at=ARGV[5],detail={priorDraw=prior,newDraw=ARGV[6]}})) end;
+redis.call('SET',KEYS[5],ARGV[5]);
+for i=7,#KEYS do redis.call('SET',KEYS[i],ARGV[5]); end;
+if prior then redis.call('LPUSH',KEYS[4],cjson.encode({actor=ARGV[3],action='repeat participant list (review)',at=ARGV[4],detail={priorDraw=prior,newDraw=ARGV[5]}})) end;
 return {1,ARGV[1],prior or ''}`;
 const CREATE=`if redis.call('EXISTS',KEYS[1])==1 then return 0 end; redis.call('SET',KEYS[1],ARGV[1]); redis.call('LPUSH',KEYS[2],ARGV[1]); redis.call('LPUSH',KEYS[3],ARGV[2]); return 1`;
 const ACCOUNT=`redis.call('HSET',KEYS[1],ARGV[1],ARGV[2]); redis.call('LPUSH',KEYS[2],ARGV[3]); return 1`;
@@ -36,6 +36,12 @@ const CORRECT=`if ARGV[3]=='set' then redis.call('HSET',KEYS[1],ARGV[1],ARGV[2])
 const asPairs=v=>{if(!v)return [];if(!Array.isArray(v))return Object.entries(v);const a=[];for(let i=0;i<v.length;i+=2)a.push([v[i],v[i+1]]);return a;};
 const nowISO=()=>new Date().toISOString();const audit=(actor,action,detail)=>pack({actor,action,detail,at:nowISO()});
 const slotID=v=>{if(typeof v!=='string'||! /^[a-f0-9]{32}$/.test(v))fail(400,'Choose an official event slot.');return v;};
+function eligibleNames(values,corrections,alts){
+ return uniqueNames(values
+  .filter(name=>validName(name)&&!isAlt(name)&&!alts.has(key(nickname(name))))
+  .map(name=>corrections.get(key(name))||name))
+  .filter(name=>!alts.has(key(name)));
+}
 export async function login(db,body,env=process.env){
  const id=username(body.username),p=password(body.password);const limit=await db('EVAL',RATE,1,K('login-rate:'+id));if(limit>10)fail(429,'Too many login attempts. Try again in ten minutes.');
  let account;if(id==='admin'){if(!env.ADMIN_CODE||env.ADMIN_CODE.length<20)fail(503,'Administrator password is not configured.');if(!safeEqual(p,env.ADMIN_CODE))fail(401,'Incorrect username or password.');account={id,name:'Administrator',role:'admin',version:digest(env.ADMIN_CODE)};}
@@ -45,6 +51,14 @@ export async function login(db,body,env=process.env){
 export async function identity(db,req,env=process.env){const t=String(req.headers?.authorization||'').match(/^Bearer ([a-f0-9]{64})$/)?.[1];if(!t)fail(401,'Sign in with your individual officer account.');const s=unpack(await db('GET',K('session:'+digest(t))));if(!s)fail(401,'Session expired. Sign in again.');if(s.role==='admin'){if(!env.ADMIN_CODE||s.version!==digest(env.ADMIN_CODE))fail(401,'Administrator session expired.');}else{const u=unpack(await db('HGET',K('accounts'),s.id));if(!u||!u.enabled||u.version!==s.version)fail(401,'Officer access changed. Sign in again.');}return {...s,tokenHash:digest(t)};}
 const admin=u=>{if(u.role!=='admin')fail(403,'Administrator access required.');};
 const safeAccount=u=>({id:u.id,name:u.name,enabled:u.enabled});
+export async function publicResults(db){
+ const records=await db('LRANGE',K('history'),0,99);
+ return (records||[]).map(entry=>{
+  const {id,event,date,round,order}=unpack(entry);
+  return {id,event,date,round,order};
+ });
+}
+
 export async function dispatch(db,user,body,{scan=scanPhoto,now=new Date()}={}){
  const action=body?.action;
  if(action==='logout'){await db('DEL',K('session:'+user.tokenHash));return {ok:true};}
@@ -61,6 +75,7 @@ export async function dispatch(db,user,body,{scan=scanPhoto,now=new Date()}={}){
   admin(user);const id=username(body.username),u=unpack(await db('HGET',K('accounts'),id));if(!u)fail(404,'Officer not found.');u.enabled=false;u.version=randomBytes(16).toString('hex');await db('EVAL',ACCOUNT,2,K('accounts'),K('audit'),id,pack(u),audit(user.id,'account disabled',{id}));return {ok:true};
  }
  if(action==='slot'){
+  admin(user);
   const type=body.type,event=String(type==='Custom'?body.event??'':type??'').trim(),label=String(body.label??'').trim();if(!EVENTS.includes(type)||!event||event.length>80||!label||label.length>80||/[\r\n]/.test(event+label))fail(400,'Select an event and enter a unique round label.');
   // Same type, title, label and Pacific date cannot create a second slot.
   const day=datePacific(now),id=digest(pack([day,type,key(event),key(label)])).slice(0,32),slot={id,type,event,label,date:day,createdAt:now.toISOString(),createdBy:user.id};const ok=await db('EVAL',CREATE,3,K('slot:'+id),K('slots'),K('audit'),pack(slot),audit(user.id,'slot created',slot));if(!ok)fail(409,'That event round already exists today. Use its existing slot.');return slot;
@@ -79,30 +94,35 @@ export async function dispatch(db,user,body,{scan=scanPhoto,now=new Date()}={}){
   const result=await scan(body);await db('SET',cacheKey,pack(result),'EX',86400);return {...result,cached:false,evidenceHash};
  }
  if(action==='draw'){
-  const automatic=!body.slot;let id,slot,newSlot='';
-  if(automatic){
-   if(typeof body.requestId!=='string'||! /^[a-f0-9-]{36}$/.test(body.requestId))fail(400,'New draw request ID missing. Refresh and try again.');
-   id=digest(pack(['self-service',user.id,body.requestId])).slice(0,32);
-   const saved=unpack(await db('GET',K('draw:'+id)));if(saved)return {...saved,reused:true};
-   const type=body.type,event=String(type==='Custom'?body.event??'':type??'').trim();
-   if(!EVENTS.includes(type)||!event||event.length>80||/[\r\n]/.test(event))fail(400,'Choose a valid event.');
-   const day=datePacific(now),time=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'numeric',minute:'2-digit',hour12:true}).format(now);
-   slot={id,type,event,label:`${time} · ${id.slice(0,6)}`,date:day,createdAt:now.toISOString(),createdBy:user.id};newSlot=pack(slot);
-  }else{
-   id=slotID(body.slot);slot=unpack(await db('GET',K('slot:'+id)));if(!slot)fail(404,'Event slot not found.');
-   const saved=unpack(await db('GET',K('draw:'+id)));if(saved)return {...saved,reused:true};
-   if(slot.date!==datePacific(now))fail(409,'This event slot is from a different Pacific date. Start a new event.');
-  }
+  const id=slotID(body.slot);
+  const slot=unpack(await db('GET',K('slot:'+id)));
+  if(!slot)fail(404,'Event slot not found.');
+  const saved=unpack(await db('GET',K('draw:'+id)));
+  if(saved)return {...saved,reused:true};
+  if(slot.date!==datePacific(now))fail(409,'This event slot is from a different Pacific date. Choose a current event.');
   if(body.evidence!==undefined&&(!Array.isArray(body.evidence)||body.evidence.length>20||body.evidence.some(h=>typeof h!=='string'||! /^[a-f0-9]{64}$/.test(h))))fail(400,'Invalid screenshot fingerprints.');
   const evidence=[...new Set(body.evidence||[])].sort();
-  if(!Array.isArray(body.names)||body.names.length>150)fail(400,'Invalid participant list.');const corrections=new Map(asPairs(await db('HGETALL',K('corrections'))));const alts=new Set(await db('HKEYS',K('alts'))||[]);const names=uniqueNames(body.names.filter(n=>validName(n)&&!isAlt(n)&&!alts.has(key(nickname(n)))).map(n=>corrections.get(key(n))||n)).filter(n=>!alts.has(key(n)));
-  const r={...drawRecord({names,event:slot.event,officer:user.name},now),slot:id,round:slot.label,officerId:user.id,evidence};
+  if(!Array.isArray(body.names)||body.names.length>150)fail(400,'Invalid participant list.');
+  if(!Array.isArray(body.manualNames)||body.manualNames.length>150||!body.manualNames.every(validName)){
+   fail(400,'Invalid manual selection list. Refresh the page and try again.');
+  }
+  const corrections=new Map(asPairs(await db('HGETALL',K('corrections'))));
+  const alts=new Set(await db('HKEYS',K('alts'))||[]);
+  const names=eligibleNames(body.names,corrections,alts);
+  if(!names.length)fail(400,'No eligible participants remain after excluding alts.');
+  const manualKeys=new Set(eligibleNames(body.manualNames,corrections,alts).map(key));
+  const manualNames=names.filter(name=>manualKeys.has(key(name)));
+  const r={...drawRecord({names,event:slot.event,officer:user.name},now),slot:id,round:slot.label,officerId:user.id,evidence,manualNames};
   delete r.signature;const sig=signRecord(r);if(sig)r.signature=sig;
   const rosterKey=K('roster:'+digest(pack([slot.date,slot.type,key(slot.event),names.map(key).sort()])));
-  const keys=[K('draw:'+id),K('slot:'+id),K('history'),K('audit'),K('slots'),rosterKey,...evidence.map(h=>K('evidence:'+h))];
-  const result=await db('EVAL',DRAW,keys.length,...keys,pack(r),audit(user.id,'draw committed',{slot:id,draw:r.id,evidenceCount:evidence.length}),newSlot,user.id,now.toISOString(),r.id);
+  const keys=[K('draw:'+id),K('slot:'+id),K('history'),K('audit'),rosterKey,K('alts'),...evidence.map(h=>K('evidence:'+h))];
+  const entry=audit(user.id,'draw committed',{slot:id,draw:r.id,evidenceCount:evidence.length,manualNames});
+  const checkedNames=[...new Set([...body.names.filter(validName),...names].map(name=>key(nickname(name))))];
+  const stillEligible=checkedNames.filter(name=>!alts.has(name));
+  const result=await db('EVAL',DRAW,keys.length,...keys,pack(r),entry,user.id,now.toISOString(),r.id,pack(stillEligible));
   if(result[0]===-1)fail(404,'Event slot not found.');
   if(result[0]===-2)fail(409,'A screenshot was already used in official draw '+result[1]+'. Open the saved result in shared history. No new draw was issued.');
+  if(result[0]===-3)fail(409,'The alt list changed. Refresh shared data, review the participants and try again.');
   return {...unpack(result[1]),reused:result[0]===0,repeatWarning:result[2]?'Same event and participant list already drawn today. Recorded in administrator audit log; verify this is a separate event.':null};
  }
  fail(400,'Unknown action.');

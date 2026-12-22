@@ -63,12 +63,28 @@ test('saved correction cannot override guild conflicts or unreadable guild',()=>
  assert.equal(reconcile(applyCorrections([row('LordBaalEverscek','HarDPlay'),row('Lord','FallinGods')],correction),'Castle Siege')[0].status,'review');
  assert.throws(()=>correctionPair('WhiteBear','Lord'),/alt/);assert.throws(()=>correctionPair('Kin','Dona'),/alt/);assert.throws(()=>correctionPair('Blue','Lord'),/built-in/);assert.equal(nickname('constructor'),'Constructor');
 });
-test('Gemini transient errors retry then recover with same model and payload',async()=>{
- process.env.GEMINI_API_KEY='test-only';let calls=0,delays=[],urls=[],bodies=[];try{const result=await scanPhoto({type:'Guild Boss',image:'data:image/jpeg;base64,AAAA'},async(url,opts)=>{urls.push(url);bodies.push(opts.body);calls++;return calls<3?{ok:false,status:503}:{ok:true,status:200,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({rows:[row('Blue',null)],notes:[]})}]}}]})};},async ms=>delays.push(ms));assert.equal(result.attempts,3);assert.deepEqual(delays,[1500,3000]);assert.equal(new Set(urls).size,1);assert.equal(new Set(bodies).size,1);}finally{delete process.env.GEMINI_API_KEY;}
+test('Gemini transient errors try distinct models with the same payload',async()=>{
+ process.env.GEMINI_API_KEY='test-only';let calls=0,delays=[],urls=[],bodies=[];try{const result=await scanPhoto({type:'Guild Boss',image:'data:image/jpeg;base64,AAAA'},async(url,opts)=>{urls.push(url);bodies.push(opts.body);calls++;return calls<3?{ok:false,status:503}:{ok:true,status:200,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({rows:[row('Blue',null)],notes:[]})}]}}]})};},async ms=>delays.push(ms));assert.equal(result.attempts,3);assert.deepEqual(delays,[1500,3000]);assert.equal(new Set(urls).size,3);assert.equal(new Set(bodies).size,1);}finally{delete process.env.GEMINI_API_KEY;}
 });
 test('persistent Gemini overload stops after three attempts; auth errors never retry',async()=>{
  process.env.GEMINI_API_KEY='test-only';try{for(const [status,n] of [[503,3],[403,1],[401,1],[429,1]]){let calls=0;await assert.rejects(scanPhoto({type:'Guild Boss',image:'data:image/jpeg;base64,AAAA'},async()=>{calls++;return{ok:false,status};},async()=>{}));assert.equal(calls,n);}}finally{delete process.env.GEMINI_API_KEY;}
 });
 test('signed record detects order and participant modification; old draws remain unsigned',()=>{
  const old=process.env.DRAW_SIGNING_KEY;delete process.env.DRAW_SIGNING_KEY;try{const body={names:['Lord','Blue'],event:'Guild Boss',officer:'Lord'};const unsigned=drawRecord(body);assert.equal(unsigned.signature,undefined);assert.equal(verifyRecord(unsigned).verified,false);process.env.DRAW_SIGNING_KEY='only-a-test-secret-at-least-thirty-two-chars';const signed=drawRecord(body);assert.match(signed.signature,/^[a-f0-9]{64}$/);assert.equal(verifyRecord(signed).verified,true);assert.equal(verifyRecord({...signed,order:[...signed.order].reverse()}).verified,false);assert.equal(verifyRecord({...signed,participants:['Lord']}).verified,false);assert.equal(verifyRecord({...signed,officer:'Different'}).verified,false);assert.equal(verifyRecord(unsigned).verified,false);}finally{if(old===undefined)delete process.env.DRAW_SIGNING_KEY;else process.env.DRAW_SIGNING_KEY=old;}
+});
+
+test('copy respects a strict limit with a long event title and continuous numbering',()=>{
+ const result={event:'E'.repeat(80),date:'12/3/26',order:['Blue','Lord','Kio']};
+ const parts=formatParts(result,16,'compact');
+ assert.deepEqual(parts,['1. Blue','2. Lord - 3. Kio']);
+ assert.ok(parts.every(part=>part.length<=16));
+ assert.throws(()=>formatParts(result,6,'compact'),/at least 7/);
+});
+
+test('compact chat messages keep the heading and numbered players on one line',()=>{
+ const result={event:'Boss',date:'12/3/26',order:['Blue','Lord','Igris','Kio']};
+ const parts=formatParts(result,30,'compact');
+ assert.deepEqual(parts,['Boss | 12/3/26 - 1. Blue','2. Lord - 3. Igris - 4. Kio']);
+ assert.ok(parts.every(part=>part.length<=30&&!/[\r\n]/.test(part)));
+ assert.match(formatParts(result,100,'vertical')[0],/Boss \| 12\/3\/26\n1\. Blue/);
 });

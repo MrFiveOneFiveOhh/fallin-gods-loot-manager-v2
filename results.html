@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>FallinGods | Official loot results</title>
+ <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+ <main>
+  <header>
+   <img class="banner" src="/banner.png" alt="FallinGods banner">
+   <img class="crest" src="/crest.png" alt="">
+   <h1>Official loot results</h1>
+   <a href="/">Officer sign-in</a>
+  </header>
+  <section aria-label="Latest draws">
+   <div class="row">
+    <h2>Latest draws</h2>
+    <button id="refreshResults" type="button">Refresh</button>
+   </div>
+   <p id="resultsStatus" role="status"></p>
+   <div id="publicResults"></div>
+  </section>
+ </main>
+ <script type="module" src="/results.js"></script>
+</body>
+</html>

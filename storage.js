@@ -18,16 +18,20 @@ function hashPassword(p,salt=randomBytes(16).toString('hex')){return salt+':'+sc
 function checkPassword(p,hash){if(typeof hash!=='string'||!hash.includes(':'))return false;return safeEqual(hashPassword(p,hash.split(':')[0]),hash);}
 const RATE=`local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],600) end; return n`;
 // Atomically commit the result, optional new slot, and all evidence claims.
-// Existing slots retain their original behavior; no new storage prefix is used.
+// Preserve self-service and named slots; reject stale alt snapshots before any result is committed.
+// Public IDs are indexed atomically, without changing existing records or keys.
 const DRAW=`local old=redis.call('GET',KEYS[1]); if old then return {0,old,''} end;
 local slot=redis.call('GET',KEYS[2]); if not slot and ARGV[3]=='' then return {-1,'',''} end;
-for i=7,#KEYS do local claim=redis.call('GET',KEYS[i]); if claim then
+local knownAlts=cjson.decode(ARGV[7]); if redis.call('HLEN',KEYS[7])~=#knownAlts then return {-3,'',''} end;
+for _,name in ipairs(knownAlts) do if redis.call('HEXISTS',KEYS[7],name)==0 then return {-3,'',''} end end;
+for i=9,#KEYS do local claim=redis.call('GET',KEYS[i]); if claim then
  redis.call('LPUSH',KEYS[4],cjson.encode({actor=ARGV[4],action='duplicate evidence blocked',at=ARGV[5],detail={priorDraw=claim}})); return {-2,claim,''} end end;
 local prior=redis.call('GET',KEYS[6]);
 if not slot then redis.call('SET',KEYS[2],ARGV[3]); redis.call('LPUSH',KEYS[5],ARGV[3]); end;
 redis.call('SET',KEYS[1],ARGV[1]); redis.call('LPUSH',KEYS[3],ARGV[1]); redis.call('LPUSH',KEYS[4],ARGV[2]);
 redis.call('SET',KEYS[6],ARGV[6]);
-for i=7,#KEYS do redis.call('SET',KEYS[i],ARGV[6]); end;
+redis.call('HSET',KEYS[8],ARGV[6],ARGV[8]);
+for i=9,#KEYS do redis.call('SET',KEYS[i],ARGV[6]); end;
 if prior then redis.call('LPUSH',KEYS[4],cjson.encode({actor=ARGV[4],action='repeat participant list (review)',at=ARGV[5],detail={priorDraw=prior,newDraw=ARGV[6]}})) end;
 return {1,ARGV[1],prior or ''}`;
 const CREATE=`if redis.call('EXISTS',KEYS[1])==1 then return 0 end; redis.call('SET',KEYS[1],ARGV[1]); redis.call('LPUSH',KEYS[2],ARGV[1]); redis.call('LPUSH',KEYS[3],ARGV[2]); return 1`;
@@ -45,6 +49,29 @@ export async function login(db,body,env=process.env){
 export async function identity(db,req,env=process.env){const t=String(req.headers?.authorization||'').match(/^Bearer ([a-f0-9]{64})$/)?.[1];if(!t)fail(401,'Sign in with your individual officer account.');const s=unpack(await db('GET',K('session:'+digest(t))));if(!s)fail(401,'Session expired. Sign in again.');if(s.role==='admin'){if(!env.ADMIN_CODE||s.version!==digest(env.ADMIN_CODE))fail(401,'Administrator session expired.');}else{const u=unpack(await db('HGET',K('accounts'),s.id));if(!u||!u.enabled||u.version!==s.version)fail(401,'Officer access changed. Sign in again.');}return {...s,tokenHash:digest(t)};}
 const admin=u=>{if(u.role!=='admin')fail(403,'Administrator access required.');};
 const safeAccount=u=>({id:u.id,name:u.name,enabled:u.enabled});
+function eligibleNames(values,corrections,alts){
+ return uniqueNames(values.filter(name=>validName(name)&&!isAlt(name)&&!alts.has(key(nickname(name))))
+  .map(name=>corrections.get(key(name))||name)).filter(name=>!alts.has(key(name)));
+}
+function publicRecord(entry){
+ const {id,event,date,round,order}=unpack(entry);
+ return {id,event,date,round,order};
+}
+export async function publicResults(db){
+ return (await db('LRANGE',K('history'),0,99)||[]).map(publicRecord);
+}
+export async function publicDraw(db,id){
+ if(typeof id!=='string'||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id))fail(400,'Invalid draw ID.');
+ const slot=await db('HGET',K('public-draw-index'),id);
+ if(slot){
+  const entry=unpack(await db('GET',K('draw:'+slot)));
+  if(entry?.id===id)return publicRecord(entry);
+ }
+ // Older records have no index. Recent older draws remain accessible without migration.
+ const found=(await publicResults(db)).find(entry=>entry.id===id);
+ if(!found)fail(404,'Draw not found in public history.');
+ return found;
+}
 export async function dispatch(db,user,body,{scan=scanPhoto,now=new Date()}={}){
  const action=body?.action;
  if(action==='logout'){await db('DEL',K('session:'+user.tokenHash));return {ok:true};}
@@ -95,14 +122,22 @@ export async function dispatch(db,user,body,{scan=scanPhoto,now=new Date()}={}){
   }
   if(body.evidence!==undefined&&(!Array.isArray(body.evidence)||body.evidence.length>20||body.evidence.some(h=>typeof h!=='string'||! /^[a-f0-9]{64}$/.test(h))))fail(400,'Invalid screenshot fingerprints.');
   const evidence=[...new Set(body.evidence||[])].sort();
-  if(!Array.isArray(body.names)||body.names.length>150)fail(400,'Invalid participant list.');const corrections=new Map(asPairs(await db('HGETALL',K('corrections'))));const alts=new Set(await db('HKEYS',K('alts'))||[]);const names=uniqueNames(body.names.filter(n=>validName(n)&&!isAlt(n)&&!alts.has(key(nickname(n)))).map(n=>corrections.get(key(n))||n)).filter(n=>!alts.has(key(n)));
-  const r={...drawRecord({names,event:slot.event,officer:user.name},now),slot:id,round:slot.label,officerId:user.id,evidence};
+  if(!Array.isArray(body.names)||body.names.length>150)fail(400,'Invalid participant list.');
+  if(!Array.isArray(body.manualNames)||body.manualNames.length>150||!body.manualNames.every(validName))fail(400,'Invalid manual selection list. Refresh the page and try again.');
+  const corrections=new Map(asPairs(await db('HGETALL',K('corrections'))));
+  const alts=new Set(await db('HKEYS',K('alts'))||[]);
+  const names=eligibleNames(body.names,corrections,alts);
+  if(!names.length)fail(400,'No eligible participants remain after excluding alts.');
+  const manualKeys=new Set(eligibleNames(body.manualNames,corrections,alts).map(key));
+  const manualNames=names.filter(name=>manualKeys.has(key(name)));
+  const r={...drawRecord({names,event:slot.event,officer:user.name},now),slot:id,round:slot.label,officerId:user.id,evidence,manualNames};
   delete r.signature;const sig=signRecord(r);if(sig)r.signature=sig;
   const rosterKey=K('roster:'+digest(pack([slot.date,slot.type,key(slot.event),names.map(key).sort()])));
-  const keys=[K('draw:'+id),K('slot:'+id),K('history'),K('audit'),K('slots'),rosterKey,...evidence.map(h=>K('evidence:'+h))];
-  const result=await db('EVAL',DRAW,keys.length,...keys,pack(r),audit(user.id,'draw committed',{slot:id,draw:r.id,evidenceCount:evidence.length}),newSlot,user.id,now.toISOString(),r.id);
+  const keys=[K('draw:'+id),K('slot:'+id),K('history'),K('audit'),K('slots'),rosterKey,K('alts'),K('public-draw-index'),...evidence.map(h=>K('evidence:'+h))];
+  const result=await db('EVAL',DRAW,keys.length,...keys,pack(r),audit(user.id,'draw committed',{slot:id,draw:r.id,evidenceCount:evidence.length,manualNames}),newSlot,user.id,now.toISOString(),r.id,pack([...alts]),id);
   if(result[0]===-1)fail(404,'Event slot not found.');
   if(result[0]===-2)fail(409,'A screenshot was already used in official draw '+result[1]+'. Open the saved result in shared history. No new draw was issued.');
+  if(result[0]===-3)fail(409,'The alt list changed. Refresh shared data, review the participants and try again.');
   return {...unpack(result[1]),reused:result[0]===0,repeatWarning:result[2]?'Same event and participant list already drawn today. Recorded in administrator audit log; verify this is a separate event.':null};
  }
  fail(400,'Unknown action.');

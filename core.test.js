@@ -63,12 +63,50 @@ test('saved correction cannot override guild conflicts or unreadable guild',()=>
  assert.equal(reconcile(applyCorrections([row('LordBaalEverscek','HarDPlay'),row('Lord','FallinGods')],correction),'Castle Siege')[0].status,'review');
  assert.throws(()=>correctionPair('WhiteBear','Lord'),/alt/);assert.throws(()=>correctionPair('Kin','Dona'),/alt/);assert.throws(()=>correctionPair('Blue','Lord'),/built-in/);assert.equal(nickname('constructor'),'Constructor');
 });
-test('Gemini transient errors retry then recover with same model and payload',async()=>{
- process.env.GEMINI_API_KEY='test-only';let calls=0,delays=[],urls=[],bodies=[];try{const result=await scanPhoto({type:'Guild Boss',image:'data:image/jpeg;base64,AAAA'},async(url,opts)=>{urls.push(url);bodies.push(opts.body);calls++;return calls<3?{ok:false,status:503}:{ok:true,status:200,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({rows:[row('Blue',null)],notes:[]})}]}}]})};},async ms=>delays.push(ms));assert.equal(result.attempts,3);assert.deepEqual(delays,[1500,3000]);assert.equal(new Set(urls).size,1);assert.equal(new Set(bodies).size,1);}finally{delete process.env.GEMINI_API_KEY;}
+test('Gemini overload switches models while preserving payload',async()=>{
+ process.env.GEMINI_API_KEY='test-only';let calls=0,delays=[],urls=[],bodies=[];try{const result=await scanPhoto({type:'Guild Boss',image:'data:image/jpeg;base64,AAAA'},async(url,opts)=>{urls.push(url);bodies.push(opts.body);calls++;return calls<3?{ok:false,status:503}:{ok:true,status:200,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({rows:[row('Blue',null)],notes:[]})}]}}]})};},async ms=>delays.push(ms));assert.equal(result.attempts,3);assert.deepEqual(delays,[1500,3000]);assert.deepEqual(urls.map(u=>u.split('/').at(-1).split(':')[0]),['gemini-3.8-flash','gemini-3.5-flash-lite','gemini-3.6-flash']);assert.equal(result.model,'gemini-3.6-flash');assert.equal(new Set(bodies).size,1);}finally{delete process.env.GEMINI_API_KEY;}
 });
 test('persistent Gemini overload stops after three attempts; auth errors never retry',async()=>{
  process.env.GEMINI_API_KEY='test-only';try{for(const [status,n] of [[503,3],[403,1],[401,1],[429,1]]){let calls=0;await assert.rejects(scanPhoto({type:'Guild Boss',image:'data:image/jpeg;base64,AAAA'},async()=>{calls++;return{ok:false,status};},async()=>{}));assert.equal(calls,n);}}finally{delete process.env.GEMINI_API_KEY;}
 });
 test('signed record detects order and participant modification; old draws remain unsigned',()=>{
  const old=process.env.DRAW_SIGNING_KEY;delete process.env.DRAW_SIGNING_KEY;try{const body={names:['Lord','Blue'],event:'Guild Boss',officer:'Lord'};const unsigned=drawRecord(body);assert.equal(unsigned.signature,undefined);assert.equal(verifyRecord(unsigned).verified,false);process.env.DRAW_SIGNING_KEY='only-a-test-secret-at-least-thirty-two-chars';const signed=drawRecord(body);assert.match(signed.signature,/^[a-f0-9]{64}$/);assert.equal(verifyRecord(signed).verified,true);assert.equal(verifyRecord({...signed,order:[...signed.order].reverse()}).verified,false);assert.equal(verifyRecord({...signed,participants:['Lord']}).verified,false);assert.equal(verifyRecord({...signed,officer:'Different'}).verified,false);assert.equal(verifyRecord(unsigned).verified,false);}finally{if(old===undefined)delete process.env.DRAW_SIGNING_KEY;else process.env.DRAW_SIGNING_KEY=old;}
+});
+
+import { guildStatus,guildDetails } from './rules.js';
+test('guild spelling reference distinguishes exact, unclear and other guild without static roster',()=>{
+ for(const g of ['FallinGods','Fallin Gods','FaIlinGods','FALLINGODS'])assert.equal(guildStatus(g,true),'own');
+ for(const g of ['FallingGods','FallenGods','FallinGod','FallinGodz','Order','Chaos','Siren24','unknown',''])assert.equal(guildStatus(g,true),'unknown',g);
+ assert.equal(guildStatus('HarDPlay',true),'other');assert.equal(guildStatus('FallinGods',false),'unknown');
+ assert.equal(reconcile([row('Lord','FallingGods')],'Castle Siege')[0].status,'review');
+ assert.equal(reconcile([row('FerrazDK','FallinGods')],'Castle Siege')[0].status,'eligible');
+ assert.equal(reconcile([row('Lord','HarDPlay')],'Castle Siege')[0].status,'other-guild');
+ assert.equal(reconcile([row('NewPlayer','FallinGods')],'Castle Siege')[0].status,'eligible');
+ assert.equal(reconcile([row('Lord','FallinGods'),row('Lord','FallingGods')],'Castle Siege')[0].status,'eligible');
+ assert.equal(reconcile([row('Lord','FallinGods'),row('Lord','HarDPlay')],'Castle Siege')[0].status,'review');
+});
+test('diagnostics expose actual recognized guild strings including conflicting readings',()=>{
+ const rows=[row('LordBaalEverseek','FallinGods'),row('Lord','HarDPlay'),{...row('Lord','FallingGods'),guild_readable:false},row('Blue','FallinGods')];
+ assert.equal(guildDetails(rows,'Lord'),'FallinGods / HarDPlay / FallingGods (uncertain)');
+ assert.equal(guildDetails(rows,'Blue'),'FallinGods');
+});
+
+import {createScanSession} from './rules.js';
+test('partial scan resumes only unfinished images and preserves results in upload order',()=>{
+ const s=createScanSession();s.reset('Castle Siege',3);s.save(0,{rows:[row('Lord','FallinGods')],notes:['first']});assert.deepEqual(s.pending(),[1,2]);assert.equal(s.count(),1);assert.equal(s.matches('Guild Boss',3),false);s.save(2,{rows:[row('Blue','FallinGods')],notes:[]});assert.deepEqual(s.pending(),[1]);s.save(1,{rows:[row('FerrazDK','HarDPlay')],notes:[]});assert.deepEqual(s.pending(),[]);assert.deepEqual(s.rows().map(r=>r.name),['Lord','FerrazDK','Blue']);assert.deepEqual(s.notes(),['first']);assert.deepEqual(reconcile(s.rows(),'Castle Siege').filter(r=>r.status==='eligible').map(r=>r.name),['Lord','Blue']);s.reset('Guild Boss',1);assert.deepEqual(s.rows(),[]);assert.deepEqual(s.pending(),[0]);
+});
+test('timeout switches model then succeeds; repeated timeouts terminate',async()=>{
+ process.env.GEMINI_API_KEY='test-only';try{let calls=0;const body={type:'Castle Siege',image:'data:image/jpeg;base64,AAAA'};const timeout=()=>new DOMException('aborted','TimeoutError');const r=await scanPhoto(body,async()=>{if(++calls===1)throw timeout();return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({rows:[row('Blue','FallinGods')],notes:[]})}]}}]})};},async()=>{});assert.equal(calls,2);assert.equal(r.attempts,2);calls=0;await assert.rejects(scanPhoto(body,async()=>{calls++;throw timeout();},async()=>{}),/timed out/);assert.equal(calls,3);}finally{delete process.env.GEMINI_API_KEY;}
+});
+
+test('configured model goes first; quota after overload stops without another request',async()=>{process.env.GEMINI_API_KEY='test-only';process.env.GEMINI_MODEL='gemini-3.6-flash';const urls=[];try{await assert.rejects(scanPhoto({type:'Castle Siege',image:'data:image/jpeg;base64,AAAA'},async u=>{urls.push(u);return {ok:false,status:urls.length===1?503:429};},async()=>{}),/usage limit reached/);assert.equal(urls.length,2);assert.match(urls[0],/gemini-3.6-flash:/);assert.match(urls[1],/gemini-3.8-flash:/);}finally{delete process.env.GEMINI_API_KEY;delete process.env.GEMINI_MODEL;}});
+
+test('game chat respects exact character limits, long titles, compact numbering and vertical format',()=>{
+ const record={event:'E'.repeat(80),date:'12/3/26',order:['Blue','Lord','Kio']};
+ const compact=formatParts(record,16,'compact');assert.deepEqual(compact,['1. Blue','2. Lord - 3. Kio']);
+ assert.ok(compact.every(p=>p.length<=16&&!/[\r\n]/.test(p)));
+ assert.throws(()=>formatParts(record,6,'compact'),/at least 7/);
+ const short={...record,event:'Boss',order:['Blue','Lord','Igris','Kio']};
+ assert.deepEqual(formatParts(short,30,'compact'),['Boss | 12/3/26 - 1. Blue','2. Lord - 3. Igris - 4. Kio']);
+ assert.match(formatParts(short,100,'vertical')[0],/Boss \| 12\/3\/26\n1\. Blue/);
 });

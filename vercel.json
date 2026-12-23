@@ -10,6 +10,14 @@
       "use": "@vercel/static"
     },
     {
+      "src": "results.html",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "results.js",
+      "use": "@vercel/static"
+    },
+    {
       "src": "style.css",
       "use": "@vercel/static"
     },
@@ -60,6 +68,10 @@
     {
       "src": "/",
       "dest": "/index.html"
+    },
+    {
+      "src": "/results/?",
+      "dest": "/results.html"
     },
     {
       "src": "/api/scan",

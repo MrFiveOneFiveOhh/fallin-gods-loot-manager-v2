@@ -10,7 +10,8 @@ function nearLordHandle(s){
  let i=0,j=0,edits=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue;}if(++edits>1)return false;if(a.length>=b.length)i++;if(b.length>=a.length)j++;}
  return edits+(a.length-i)+(b.length-j)<=1;
 }
-const alts=new Set(['doommaidenan','doommaidenandariel','whitebear','dona2','dona']);
+export const builtInAlts=Object.freeze(['DoomMaidenAn','DoomMaidenAndariel','WhiteBear','Dona2','Dona']);
+const alts=new Set(builtInAlts.map(name=>name.toLowerCase()));
 export const seed=['Lord','Blue','Cruel','Urla','Igris','Kio','IMORTAL','TZAR','Ferraz','Erik','Malaba'];
 export const key=s=>String(s??'').trim().normalize('NFC').toLowerCase();
 export const validName=s=>typeof s==='string'&&/^[\p{L}\p{N}_][\p{L}\p{N}_.’'\-]{0,47}$/u.test(s)&&/\p{L}/u.test(s);
@@ -50,7 +51,24 @@ export function reconcile(rows,event){
 }
 export function uniqueNames(values){const out=new Map();for(const s of values){if(!validName(s)||isAlt(s))continue;const n=nickname(s);out.set(key(n),n);}return [...out.values()];}
 export function datePacific(d=new Date()){return new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',month:'numeric',day:'numeric',year:'2-digit'}).format(d);}
-export function formatParts(record,limit=200,mode='auto'){const header=`${record.event} | ${record.date}`,entries=record.order.map((n,i)=>`${i+1}. ${n}`),vertical=mode==='vertical'||(mode==='auto'&&entries.length<=8&&[header,...entries].join('\n').length<=limit),sep=vertical?'\n':' - ';let parts=[],current=header,has=false;for(const entry of entries){const next=current+(has?sep:'\n')+entry;if(next.length>limit&&current){parts.push(current);current=entry;}else current=next;has=true;}if(current)parts.push(current);return parts;}
+export function formatParts(record,limit=200,mode='auto'){
+ const entries=record.order.map((name,index)=>`${index+1}. ${name}`);
+ const longest=Math.max(0,...entries.map(entry=>entry.length));
+ if(longest>limit)throw Error(`Use at least ${longest} characters to fit every numbered name.`);
+ const title=`${record.event} | ${record.date}`;
+ const vertical=mode==='vertical'||(mode==='auto'&&entries.length<=8&&[title,...entries].join('\n').length<=limit);
+ const separator=vertical?'\n':' - ';
+ const header=entries.length&&title.length+separator.length+entries[0].length<=limit?title:'';
+ const parts=[];
+ let current=header;
+ for(const entry of entries){
+  const next=current?current+separator+entry:entry;
+  if(next.length<=limit){current=next;continue;}
+  parts.push(current);current=entry;
+ }
+ if(current)parts.push(current);
+ return parts;
+}
 
 // Officer-approved exact corrections. They correct spelling, never guild evidence.
 export function correctionPair(raw,target){

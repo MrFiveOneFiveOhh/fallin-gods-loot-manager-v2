@@ -9,8 +9,8 @@ function renderDraw(draw,index,linkedId){
  const summary=textElement('summary',draw.event+' | '+metadata),order=document.createElement('ol');
  const officer=textElement('span','Officer: '+(drawOfficerName(draw)||'Not recorded'));officer.className='draw-officer';summary.append(officer);
  for(const name of draw.order)order.append(textElement('li',name));
- const link=textElement('a','Link to this draw');link.href='#'+details.id;
- const button=textElement('button','Copy draw link');button.type='button';
+ const link=textElement('a','Permalink');link.href='#'+details.id;
+ const button=textElement('button','Copy link');button.type='button';
  button.onclick=async()=>{try{await navigator.clipboard.writeText(new URL(link.href,location.origin).href);status.textContent='Public draw link copied.';}catch{status.textContent='Open the draw link and copy the address.';}};
  const controls=document.createElement('div');controls.className='row public-link-row';controls.append(link,button);
  details.append(summary,order,controls);return details;
@@ -32,7 +32,7 @@ async function loadResults(){
   }
   const draws=records.map((draw,index)=>renderDraw(draw,index,unavailable?'':linkedId));results.replaceChildren(...draws);
   const linkedDraw=draws.find(draw=>draw.id===linkedId);
-  status.textContent=unavailable?'The linked draw is unavailable. Showing the latest results.':draws.length?'':'No official draws have been published yet.';
+  status.textContent=unavailable?'The linked draw is unavailable. Showing the latest results.':draws.length?'':'No draws yet.';
   if(linkedDraw)linkedDraw.scrollIntoView();
  }catch{status.textContent='Could not load results. Use Refresh to try again.';}
  finally{refresh.disabled=false;}

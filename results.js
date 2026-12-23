@@ -1,3 +1,4 @@
+import {drawOfficerName} from './rules.js?v=2.3.4';
 const results=document.getElementById('publicResults');
 const status=document.getElementById('resultsStatus');
 const refresh=document.getElementById('refreshResults');
@@ -6,6 +7,7 @@ function renderDraw(draw,index,linkedId){
  const details=document.createElement('details');details.id='draw-'+draw.id;details.open=linkedId?details.id===linkedId:index===0;
  const metadata=[draw.date,draw.round].filter(Boolean).join(' · ');
  const summary=textElement('summary',draw.event+' | '+metadata),order=document.createElement('ol');
+ const officer=textElement('span','Officer: '+(drawOfficerName(draw)||'Not recorded'));officer.className='draw-officer';summary.append(officer);
  for(const name of draw.order)order.append(textElement('li',name));
  const link=textElement('a','Link to this draw');link.href='#'+details.id;
  const button=textElement('button','Copy draw link');button.type='button';

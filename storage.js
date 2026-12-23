@@ -1,5 +1,5 @@
 import {createHash,randomBytes,scryptSync,timingSafeEqual} from 'node:crypto';
-import {correctionPair,EVENTS,key,uniqueNames,datePacific,validName,isAlt,nickname} from './rules.js';
+import {correctionPair,EVENTS,key,uniqueNames,datePacific,validName,isAlt,nickname,drawOfficerName} from './rules.js';
 import {drawRecord,scanPhoto,verifyRecord,signRecord} from './backend.js';
 const prefix='{fallingods-v23}:'; const K=s=>prefix+s;
 const digest=s=>createHash('sha256').update(s).digest('hex');
@@ -54,8 +54,9 @@ function eligibleNames(values,corrections,alts){
   .map(name=>corrections.get(key(name))||name)).filter(name=>!alts.has(key(name)));
 }
 function publicRecord(entry){
- const {id,event,date,round,order}=unpack(entry);
- return {id,event,date,round,order};
+ const record=unpack(entry);
+ const {id,event,date,round,order}=record;
+ return {id,event,date,round,order,officer:drawOfficerName(record)};
 }
 export async function publicResults(db){
  return (await db('LRANGE',K('history'),0,99)||[]).map(publicRecord);

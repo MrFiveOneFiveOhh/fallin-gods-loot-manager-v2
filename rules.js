@@ -1,3 +1,5 @@
+// Display the original authenticated officer saved with the draw, not the current account.
+export function drawOfficerName(record){return typeof record?.officer==='string'&&record.officer.trim()?record.officer.trim():null;}
 export const EVENTS=['Guild Boss','Revenge of Battle Gods','Union Event','Castle Siege','Custom'];
 // Exact recognition corrections confirmed by the guild officer.
 const aliases={lordpendragon:'Lord',lordreddragon:'Lord',venzark:'Ferraz',lordbaaleverseek:'Lord',lordbaaleverseer:'Lord',lordbaaleversee:'Lord',lordbaaleverseee:'Lord',lordbaaleverse:'Lord',lord:'Lord',bluedwin:'Blue',blue:'Blue',cruelbear:'Cruel',cruel:'Cruel',urla:'Urla',igris:'Igris',kio:'Kio',imortal:'IMORTAL',immortal:'IMORTAL',tzar:'TZAR',ferrazdk:'Ferraz',ferraz:'Ferraz',erikmorato:'Erik',erik:'Erik'};

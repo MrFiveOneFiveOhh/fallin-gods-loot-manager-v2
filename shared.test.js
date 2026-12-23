@@ -68,14 +68,37 @@ test('all officers can see registered alts but cannot add or remove them',async(
 test('public results contain only the approved public fields; per-draw links persist beyond the 100-item list',async()=>{
  const db=mockDB();const old=await dispatch(db,officer,auto(16,{manualNames:['Lord']}),{now});
  for(let i=17;i<118;i++)await dispatch(db,officer,auto(i),{now});
- const rows=await publicResults(db);assert.equal(rows.length,100);assert.ok(!rows.some(x=>x.id===old.id));assert.deepEqual(Object.keys(rows[0]).sort(),['date','event','id','order','round']);
- assert.deepEqual(await publicDraw(db,old.id),{id:old.id,event:old.event,date:old.date,round:old.round,order:old.order});
+ const rows=await publicResults(db);assert.equal(rows.length,100);assert.ok(!rows.some(x=>x.id===old.id));assert.deepEqual(Object.keys(rows[0]).sort(),['date','event','id','officer','order','round']);
+ assert.deepEqual(await publicDraw(db,old.id),{id:old.id,event:old.event,date:old.date,round:old.round,order:old.order,officer:officer.name});
  await assert.rejects(publicDraw(db,'not-a-draw'),{status:400});await assert.rejects(publicDraw(db,'00000000-0000-4000-8000-000000000000'),{status:404});
 });
 test('public direct link finds existing pre-upgrade recent record without backfill',async()=>{
  const db=mockDB(),id='00000000-0000-4000-8000-000000000023';
  await db('SET','{fallingods-v23}:history',[JSON.stringify({id,event:'Guild Boss',date:'12/7/26',round:'Old',order:['Blue'],participants:['Blue'],officer:'Lord',signature:'private',evidence:['private']})]);
- assert.deepEqual(await publicDraw(db,id),{id,event:'Guild Boss',date:'12/7/26',round:'Old',order:['Blue']});
+ assert.deepEqual(await publicDraw(db,id),{id,event:'Guild Boss',date:'12/7/26',round:'Old',order:['Blue'],officer:'Lord'});
+});
+test('public and signed-in history preserve the original authenticated officer for each draw',async()=>{
+ const db=mockDB(),other={id:'ferraz',name:'Ferraz',role:'officer'};
+ const first=await dispatch(db,officer,auto(121,{officer:'spoofed'}),{now});
+ const second=await dispatch(db,other,auto(122),{now});
+ const third=await dispatch(db,admin,auto(123),{now});
+ const expected=[[third.id,'Administrator'],[second.id,'Ferraz'],[first.id,'Lord']];
+ assert.deepEqual((await publicResults(db)).map(r=>[r.id,r.officer]),expected);
+ for(const user of [admin,officer,other,{...officer,name:'Renamed'}]){
+  assert.deepEqual((await dispatch(db,user,{action:'state'})).history.map(r=>[r.id,r.officer]),expected);
+ }
+ assert.equal((await publicDraw(db,first.id)).officer,'Lord');
+});
+test('legacy draws without a valid officer name expose null, not a guessed attribution',async()=>{
+ const db=mockDB();
+ const ids=[1,2,3,4].map(n=>'00000000-0000-4000-8000-00000000000'+n);
+ const records=[undefined,'  ',null,24].map((officer,i)=>({id:ids[i],event:'Guild Boss',date:'12/7/26',order:['Lord'],officer,officerId:'private-account-id'}));
+ await db('SET','{fallingods-v23}:history',records.map(r=>JSON.stringify(r)));
+ const results=await publicResults(db);
+ assert.deepEqual(results.map(r=>r.officer),[null,null,null,null]);
+ for(const id of ids){const result=await publicDraw(db,id);assert.equal(result.officer,null);assert.equal(result.officerId,undefined);}
+ const {drawOfficerName}=await import('./rules.js');
+ assert.equal(drawOfficerName({officer:' Ferraz '}),'Ferraz');assert.equal(drawOfficerName({}),null);assert.equal(drawOfficerName({officer:' '}),null);
 });
 test('public GET handler requires no login; POST still enforces officer authentication',async()=>{
  const db=mockDB(),r=await dispatch(db,officer,auto(120),{now});
@@ -84,8 +107,8 @@ test('public GET handler requires no login; POST still enforces officer authenti
  globalThis.fetch=async(url,options)=>({ok:true,json:async()=>({result:await db(...JSON.parse(options.body))})});
  const call=async(method,url,body)=>{const res={headers:{},setHeader(k,v){this.headers[k]=v;},status(code){this.code=code;return this;},json(value){this.value=value;return this;}};await shared({method,url,headers:{},body},res);return res;};
  try{
-  const list=await call('GET','/api/shared');assert.equal(list.code,200);assert.equal(list.value.results[0].id,r.id);assert.equal(list.value.results[0].officerId,undefined);
-  const one=await call('GET','/api/shared?draw='+r.id);assert.equal(one.code,200);assert.deepEqual(one.value.draw.order,r.order);
+  const list=await call('GET','/api/shared');assert.equal(list.code,200);assert.equal(list.value.results[0].id,r.id);assert.equal(list.value.results[0].officer,officer.name);assert.equal(list.value.results[0].officerId,undefined);
+  const one=await call('GET','/api/shared?draw='+r.id);assert.equal(one.code,200);assert.deepEqual(one.value.draw.order,r.order);assert.equal(one.value.draw.officer,officer.name);
   assert.equal((await call('POST','/api/shared',{action:'state'})).code,401);
   assert.equal((await call('PUT','/api/shared')).code,405);
  }finally{globalThis.fetch=savedFetch;if(oldURL===undefined)delete process.env.UPSTASH_REDIS_REST_URL;else process.env.UPSTASH_REDIS_REST_URL=oldURL;if(oldToken===undefined)delete process.env.UPSTASH_REDIS_REST_TOKEN;else process.env.UPSTASH_REDIS_REST_TOKEN=oldToken;}
